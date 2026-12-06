@@ -69,7 +69,8 @@ export function carSpec() {
   }
   t.box(0.5, 0.14, 0.03, 0xeeeeee, 0, 0.55, -2.24);                // plate
   return { paint: p.build(), trim: t.build(), wheelR: 0.34, wheelW: 0.24,
-    wheels: [[0.8, 1.36], [-0.8, 1.36], [0.8, -1.36], [-0.8, -1.36]], length: 4.3, width: 1.8, steerAxle: 1.36 };
+    wheels: [[0.8, 1.36], [-0.8, 1.36], [0.8, -1.36], [-0.8, -1.36]], length: 4.3, width: 1.8, steerAxle: 1.36,
+    lights: { head: [[0.62, 0.74, 2.15], [-0.62, 0.74, 2.15]], tail: [[0.58, 0.76, -2.16], [-0.58, 0.76, -2.16]] } };
 }
 
 export function truckSpec() {
@@ -94,7 +95,8 @@ export function truckSpec() {
   for (let i = 0; i < 6; i++) t.box(2.48, 0.04, 0.04, 0xc8c6c0, 0, 1.5 + i * 0.42, -3.61);
   t.box(0.04, 2.4, 0.04, 0x8a8a8a, 0, 2.5, -3.61);
   return { paint: p.build(), trim: t.build(), wheelR: 0.5, wheelW: 0.34,
-    wheels: [[1.02, 2.55], [-1.02, 2.55], [1.02, -1.55], [-1.02, -1.55], [1.02, -2.65], [-1.02, -2.65]], length: 7.3, width: 2.46, steerAxle: 2.55 };
+    wheels: [[1.02, 2.55], [-1.02, 2.55], [1.02, -1.55], [-1.02, -1.55], [1.02, -2.65], [-1.02, -2.65]], length: 7.3, width: 2.46, steerAxle: 2.55,
+    lights: { head: [[0.85, 1.05, 3.58], [-0.85, 1.05, 3.58]], tail: [[0.95, 1.05, -3.63], [-0.95, 1.05, -3.63]] } };
 }
 
 export function busSpec() {
@@ -120,7 +122,8 @@ export function busSpec() {
   t.rbox(2.56, 0.32, 0.3, 0.09, DARK, 0, 0.55, 5.2);
   t.rbox(2.56, 0.32, 0.3, 0.09, DARK, 0, 0.55, -5.2);
   return { paint: p.build(), trim: t.build(), wheelR: 0.5, wheelW: 0.32,
-    wheels: [[1.08, 3.4], [-1.08, 3.4], [1.08, -3.0], [-1.08, -3.0]], length: 10.5, width: 2.5, steerAxle: 3.4 };
+    wheels: [[1.08, 3.4], [-1.08, 3.4], [1.08, -3.0], [-1.08, -3.0]], length: 10.5, width: 2.5, steerAxle: 3.4,
+    lights: { head: [[0.85, 0.85, 5.27], [-0.85, 0.85, 5.27]], tail: [[0.95, 1.0, -5.27], [-0.95, 1.0, -5.27]] } };
 }
 
 // People: separate unit parts, each instanced. Vertex colour white = tinted by instance colour.

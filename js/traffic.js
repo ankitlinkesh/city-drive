@@ -1,7 +1,7 @@
 // AI traffic: cars, trucks and buses drive the road grid on the left (Indian rule),
 // obey traffic lights and keep distance. All vehicles of a type share instanced meshes.
 import * as THREE from '../lib/three.js';
-import { N, LANE, ROAD_HALF, lineCoord, rng } from './world.js';
+import { N, LANES, ROAD_HALF, lineCoord, rng } from './world.js';
 import { carSpec, truckSpec, busSpec, wheelGeometry } from './models.js';
 
 const CYCLE = 18; // s: 0-7 z green, 7-9 z amber, 9-16 x green, 16-18 x amber
@@ -53,9 +53,11 @@ export class Traffic {
     let e = 0;
     for (const type of ['car', 'truck', 'bus']) for (let idx = 0; idx < counts[type]; idx++) {
       const [ai, aj, bi, bj] = edges[e++ % edges.length], sp = specs[type];
-      const v = { type, idx, sp, a: [ai, aj], b: [bi, bj], prev: null, curve: null, u: 0, speed: 0, wait: 0,
+      const v = { type, idx, sp, a: [ai, aj], b: [bi, bj], prev: null, curve: null, u: 0, speed: 0,
         cruise: { car: 11, truck: 8.5, bus: 8 }[type] * (0.85 + this.R() * 0.3), spin: 0, steer: 0,
+        pref: type === 'car' && this.R() < 0.6 ? 0 : 1, lane: 0,
         pos: new THREE.Vector3(), dir: new THREE.Vector3(0, 0, 1), len: sp.length, width: sp.width, circles: [] };
+      v.lane = v.pref;
       this.segment(v);
       v.u = 4 + this.R() * (v.curve.getLength() - 12);
       this.place(v);
@@ -84,33 +86,79 @@ export class Traffic {
     return t < 9 ? 'red' : t < 16 ? 'green' : 'amber';
   }
 
+  // Lane 0 = inner, 1 = outer (kerb side). Left turns go kerb lane to kerb lane, right turns inner to inner.
+  exitLane(v) { return v.kind === 'l' ? 1 : v.kind === 'r' ? 0 : v.lane; }
+  laneOff(d, lane) { const l = left(d); return new THREE.Vector3(l.x * LANES[lane], 0, l.z * LANES[lane]); }
+
   segment(v) {
     const A = node(...v.a), B = node(...v.b);
-    const d = B.clone().sub(A).normalize(), l = left(d);
-    const off = new THREE.Vector3(l.x * LANE, 0, l.z * LANE);
-    v.curve = new THREE.LineCurve3(A.clone().addScaledVector(d, ROAD_HALF).add(off), B.clone().addScaledVector(d, -ROAD_HALF).add(off));
-    v.onSeg = true; v.d = d; v.axis = d.x !== 0 ? 'x' : 'z';
-  }
-
-  turn(v) {
-    const [bi, bj] = v.b, [ai, aj] = v.a;
-    const opts = [];
+    const d = B.clone().sub(A).normalize();
+    v.onSeg = true; v.d = d; v.axis = d.x !== 0 ? 'x' : 'z'; v.jKey = null;
+    // pick the next junction exit now, so lane choice and the junction check know where we are going
+    const [bi, bj] = v.b, [ai, aj] = v.a, opts = [];
     for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const ni = bi + di, nj = bj + dj;
       if (!this.valid(ni, nj) || (ni === ai && nj === aj)) continue;
-      const straight = di === bi - ai && dj === bj - aj;
-      opts.push({ n: [ni, nj], w: straight ? 2 : 1 });
+      opts.push({ n: [ni, nj], w: di === bi - ai && dj === bj - aj ? 2 : 1 });
     }
-    let r = this.R() * opts.reduce((s, o) => s + o.w, 0), next = opts[0].n;
-    for (const o of opts) { r -= o.w; if (r <= 0) { next = o.n; break; } }
+    let r = this.R() * opts.reduce((t, o) => t + o.w, 0);
+    v.next = opts[0].n;
+    for (const o of opts) { r -= o.w; if (r <= 0) { v.next = o.n; break; } }
+    const d2 = node(...v.next).sub(B).normalize(), cross = d.x * d2.z - d.z * d2.x;
+    v.kind = cross < -0.5 ? 'l' : cross > 0.5 ? 'r' : 's'; // left turns are the short kerb-side turn here
+    const from = v.lane, to = v.kind === 'l' ? 1 : v.kind === 'r' ? 0 : v.pref;
+    const p0 = A.clone().addScaledVector(d, ROAD_HALF).add(this.laneOff(d, from));
+    const p3 = B.clone().addScaledVector(d, -ROAD_HALF).add(this.laneOff(d, to));
+    v.curve = from === to ? new THREE.LineCurve3(p0, p3)
+      : new THREE.CubicBezierCurve3(p0, p0.clone().addScaledVector(d, 15), p3.clone().addScaledVector(d, -15), p3); // lane change
+    v.lc = from === to ? null : to === 1 ? 'l' : 'r'; // lane 1 is the kerb (left) side
+    v.lane = to;
+  }
+
+  turn(v) {
+    const [bi, bj] = v.b, next = v.next;
     const B = node(bi, bj), d1 = v.d, d2 = node(...next).sub(B).normalize();
-    const l1 = left(d1), l2 = left(d2);
-    const p0 = B.clone().addScaledVector(d1, -ROAD_HALF).add(new THREE.Vector3(l1.x * LANE, 0, l1.z * LANE));
-    const p2 = B.clone().addScaledVector(d2, ROAD_HALF).add(new THREE.Vector3(l2.x * LANE, 0, l2.z * LANE));
-    const p1 = Math.abs(d1.dot(d2)) > 0.9 ? p0.clone().lerp(p2, 0.5) : B.clone().add(new THREE.Vector3((l1.x + l2.x) * LANE, 0, (l1.z + l2.z) * LANE));
+    const out = this.exitLane(v), o1 = this.laneOff(d1, v.lane), o2 = this.laneOff(d2, out);
+    const p0 = B.clone().addScaledVector(d1, -ROAD_HALF).add(o1);
+    const p2 = B.clone().addScaledVector(d2, ROAD_HALF).add(o2);
+    const p1 = Math.abs(d1.dot(d2)) > 0.9 ? p0.clone().lerp(p2, 0.5) : B.clone().add(o1).add(o2); // lane lines' intersection
     v.curve = new THREE.QuadraticBezierCurve3(p0, p1, p2);
-    v.onSeg = false; v.a = v.b; v.b = next; v.d = d2;
-    v.steer = Math.sign(d1.x * d2.z - d1.z * d2.x) * 0.45; // + = turning left
+    v.onSeg = false; v.jKey = bi + ',' + bj; v.d1 = d1;
+    v.a = v.b; v.b = next; v.d = d2; v.lane = out;
+    v.steer = v.kind === 'l' ? 0.45 : v.kind === 'r' ? -0.45 : 0; // wheel yaw: + = left
+  }
+
+  // Junction rules: enter only if no crossing path is inside, a right turn has a gap in oncoming
+  // traffic, and the exit lane has room (never block the box).
+  canEnter(v, player) {
+    const [bi, bj] = v.b, key = bi + ',' + bj, d1 = v.d, B = node(bi, bj);
+    const d2 = node(...v.next).sub(B).normalize(), out = this.exitLane(v);
+    const E = B.clone().addScaledVector(d2, ROAD_HALF).add(this.laneOff(d2, out)); // start of my exit lane
+    const inExit = (p) => { const x = p.x - E.x, z = p.z - E.z, along = x * d2.x + z * d2.z; return Math.abs(x * d2.z - z * d2.x) < 1.9 ? along : null; };
+    let need = v.len + 2.5;
+    for (const o of this.vehicles) {
+      if (o === v || o.onSeg || o.jKey !== key) continue;
+      const dot = o.d1.x * d1.x + o.d1.z * d1.z;
+      if (dot < 0.9 && (dot > -0.9 || v.kind === 'r' || o.kind === 'r')) return false; // crossing paths
+      if (o.b[0] === v.next[0] && o.b[1] === v.next[1] && o.lane === out) need += o.len + 2; // heading into my exit lane
+    }
+    for (const o of this.vehicles) {
+      if (o === v || !o.onSeg) continue;
+      if (o.a[0] === bi && o.a[1] === bj && o.b[0] === v.next[0] && o.b[1] === v.next[1]) {
+        const along = inExit(o.pos);
+        if (along !== null && along - o.len / 2 < need) return false; // exit lane backed up
+      }
+      if (v.kind === 'r' && o.b[0] === bi && o.b[1] === bj && o.d.x * d1.x + o.d.z * d1.z < -0.9) {
+        const rem = o.curve.getLength() - o.u; // oncoming car about to cross my path
+        if (rem < 18 && o.speed > 1 && this.light(bi, bj, o.axis) !== 'red') return false;
+      }
+    }
+    if (player) {
+      if (Math.abs(player.pos.x - B.x) < ROAD_HALF + 1 && Math.abs(player.pos.z - B.z) < ROAD_HALF + 1) return false; // player in the box
+      const along = inExit(player.pos);
+      if (along !== null && along > -2.5 && along < need) return false; // player blocking my exit
+    }
+    return true;
   }
 
   place(v) {
@@ -129,15 +177,27 @@ export class Traffic {
       let target = v.cruise;
       if (v.onSeg) {
         const rem = len - v.u, st = this.light(v.b[0], v.b[1], v.axis);
-        if (st === 'red' || (st === 'amber' && rem > 7)) if (rem > 0.2) target = Math.min(target, Math.max(0, rem - 0.6) * 0.9);
-      } else target = Math.min(target, 7);
+        // indicator: during a lane change, then from 35 m before a turning junction
+        v.ind = v.lc && v.u < 26 ? v.lc : v.kind !== 's' && rem < 35 ? v.kind : null;
+        const stop = st === 'red' || (st === 'amber' && rem > 7) || (rem < 12 && !this.canEnter(v, player));
+        // stop line sits 3 m before the junction so long buses turning clear waiting cars; inside 1 m we are committed
+        if (stop && rem > 1) target = Math.min(target, Math.max(0, rem - 3.2) * 0.9);
+      } else { target = Math.min(target, 7); v.ind = v.kind !== 's' ? v.kind : null; }
+      // merging: let anything alongside in the target lane go first, then slot in behind it
+      if (v.onSeg && v.curve.isCubicBezierCurve3 && v.u < 28) for (const o of all) {
+        if (o === v || !o.onSeg || o.lane !== v.lane || o.a[0] !== v.a[0] || o.a[1] !== v.a[1] || o.b[0] !== v.b[0] || o.b[1] !== v.b[1]) continue;
+        const along = (o.pos.x - v.pos.x) * v.d.x + (o.pos.z - v.pos.z) * v.d.z;
+        if (along > -(v.len + o.len) / 2 - 4 && along < (v.len + o.len) / 2 + 1) target = Math.min(target, Math.max(0, o.speed - 2));
+      }
       // keep distance from anything ahead in our path
       const look = v.onSeg ? 22 : 9, lat = v.onSeg ? 1.9 : 1.5;
-      let ignore = v.wait > 5;
-      for (const o of all) if (o !== v) target = this.follow(v, o.pos, o.len, target, look, lat, ignore);
-      if (player) target = this.follow(v, player.pos, player.len, target, look, lat, false);
-      v.wait = target < 0.5 && v.speed < 0.5 && !v.onSeg ? v.wait + dt : (v.speed > 1 ? 0 : v.wait + dt * 0.25);
-      if (v.wait > 8) v.wait = 0;
+      for (const o of all) {
+        if (o === v) continue;
+        // inside a junction, cars queued at the other approaches are not in our way
+        if (!v.onSeg && o.onSeg && (o.a[0] !== v.a[0] || o.a[1] !== v.a[1])) continue;
+        target = this.follow(v, o.pos, o.len, target, look, lat);
+      }
+      if (player) target = this.follow(v, player.pos, player.len, target, look, lat);
       v.speed += Math.max(-9 * dt, Math.min(2.8 * dt, target - v.speed));
       v.u += v.speed * dt;
       if (v.u >= len) {
@@ -157,13 +217,12 @@ export class Traffic {
     this.updateSignals(false);
   }
 
-  follow(v, p, olen, target, look, lat, ignore) {
+  follow(v, p, olen, target, look, lat) {
     const rx = p.x - v.pos.x, rz = p.z - v.pos.z;
     const ahead = rx * v.dir.x + rz * v.dir.z;
     if (ahead <= 0 || ahead > look) return target;
     const side = Math.abs(rx * v.dir.z - rz * v.dir.x);
     if (side > lat) return target;
-    if (ignore && ahead > (v.len + olen) / 2 + 0.5) return target;
     const gap = ahead - (v.len + olen) / 2;
     return Math.min(target, Math.max(0, (gap - 2.2) * 1.1));
   }

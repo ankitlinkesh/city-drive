@@ -3,6 +3,7 @@ import { loadAssets, buildCity } from './world.js';
 import { Traffic } from './traffic.js';
 import { People } from './people.js';
 import { Player, Input, ChaseCam } from './player.js';
+import { Sky, NightLights } from './sky.js';
 
 const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 if (touch) document.body.classList.add('touch');
@@ -24,22 +25,23 @@ renderer.toneMappingExposure = 1.05;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-const sky = new THREE.Color(0xbcd3e6);
-scene.background = (() => {
-  const c = document.createElement('canvas'); c.width = 2; c.height = 256;
-  const g = c.getContext('2d'), grd = g.createLinearGradient(0, 0, 0, 256);
-  grd.addColorStop(0, '#6f9fcf'); grd.addColorStop(0.62, '#bcd3e6'); grd.addColorStop(1, '#dfe8ee');
-  g.fillStyle = grd; g.fillRect(0, 0, 2, 256);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
-})();
-scene.fog = new THREE.Fog(sky, 90, 330);
+scene.fog = new THREE.Fog(0xbcd3e6, 90, 330);
 
 const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 340);
-scene.add(new THREE.HemisphereLight(0xdfefff, 0x6b7a52, 1.35));
-const sun = new THREE.DirectionalLight(0xfff1dc, 2.6);
-const SUN_OFF = new THREE.Vector3(38, 70, 26);
+const hemi = new THREE.HemisphereLight(0xdfefff, 0x6b7a52, 1.35);
+const sun = new THREE.DirectionalLight(0xfff1dc, 2.6); // the moon at night
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
-scene.add(sun, sun.target);
+scene.add(hemi, sun, sun.target);
+const sky = new Sky(scene, sun, hemi);
+let night = localStorage.getItem('cityDriveNight') === '1', nightLights, beam;
+function setNight(n) {
+  night = n;
+  sky.setNight(n, renderer);
+  if (nightLights) nightLights.group.visible = n;
+  if (beam) beam.intensity = n ? 420 : 0; // kept in the scene by day so toggling never recompiles shaders
+  $('btnTime').textContent = 'Time: ' + (n ? 'Night' : 'Day');
+  try { localStorage.setItem('cityDriveNight', n ? '1' : '0'); } catch { /* private mode */ }
+}
 
 function applyQuality(name) {
   quality = name;
@@ -69,32 +71,96 @@ addEventListener('resize', resize);
 
 // ---------- load + build ----------
 let player, traffic, people, world, chase, input;
+let state = 'loading'; // loading -> intro (flight) -> ready (flight done, waiting) -> play
+const nextPaint = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+function setStage(text, f) {
+  $('stage').textContent = text;
+  $('loadPct').textContent = Math.round(f * 100) + '%';
+  $('barFill').style.width = f * 100 + '%';
+}
+
 async function init() {
-  const assets = await loadAssets((f) => { $('loadPct').textContent = Math.round(f * 100); $('barFill').style.width = f * 100 + '%'; });
-  $('loadText').textContent = 'Building city…';
-  await new Promise(requestAnimationFrame);
-  world = buildCity(scene, assets);
+  const assets = await loadAssets((f, done, total) => setStage(`Loading models ${done}/${total}`, f * 0.7));
+  setStage('Building roads and blocks', 0.74); await nextPaint();
+  world = buildCity(scene, assets, touch);
+  setStage('Spawning traffic and people', 0.86); await nextPaint();
   traffic = new Traffic(scene, touch ? 20 : 30, world.signals);
   people = new People(scene, touch ? 55 : 110, world.sidewalkPaths);
   player = new Player(scene);
   input = new Input();
   chase = new ChaseCam(camera);
-  input.onKey = (code) => { if (code === 'KeyC') chase.next(); if (code === 'KeyR') player.reset(); };
+  input.onKey = (code) => {
+    if (state !== 'play') return;
+    if (code === 'KeyC') chase.next(); if (code === 'KeyR') player.reset(); if (code === 'KeyN') setNight(!night);
+  };
+  nightLights = new NightLights(scene, world.lamps, traffic.vehicles.length);
+  // player headlight beam
+  beam = new THREE.SpotLight(0xfff0d6, 0, 70, 0.5, 0.55, 1.2);
+  beam.position.set(0, 0.8, 2.2); beam.target.position.set(0, -0.5, 20);
+  player.group.add(beam, beam.target);
+  setNight(night);
+  setStage('Compiling shaders', 0.93); await nextPaint();
   applyQuality(quality);
-  // compile shaders before the first frame of play
-  traffic.render(); people.render(); chase.update(0.016, player);
-  renderer.compile(scene, camera);
-  $('loadText').hidden = true; $('bar').hidden = true; $('help').hidden = false;
+  buildIntro();
+  introPose(0);
+  traffic.render(); people.render();
+  await (renderer.compileAsync ? renderer.compileAsync(scene, camera) : renderer.compile(scene, camera));
+  setStage('Ready', 1);
+  await new Promise((r) => setTimeout(r, 250));
   renderer.setAnimationLoop(frame);
+  startIntro();
 }
 
-$('btnStart').addEventListener('click', async () => {
-  $('overlay').hidden = true; $('hud').hidden = false; $('touch').hidden = !touch;
-  running = true;
+// ---------- intro flight ----------
+// High over the city corner, sweep across downtown, then drop down the boulevard and settle
+// exactly on the chase-camera pose behind the player's car, so starting is seamless.
+const INTRO_SECS = 10;
+let posPath, lookPath, introT = 0;
+const introLook = new THREE.Vector3();
+function buildIntro() {
+  const p = player.pos, V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const fx = Math.sin(player.h), fz = Math.cos(player.h);
+  const end = V(p.x - fx * 8.2, p.y + 3.2, p.z - fz * 8.2), endLook = V(p.x + fx * 4, p.y + 1.3, p.z + fz * 4);
+  posPath = new THREE.CatmullRomCurve3([V(-210, 120, 190), V(-110, 72, 80), V(-55, 44, -70), V(p.x - 4, 22, p.z - 78), V(p.x - 1, 8, p.z - 30), end], false, 'centripetal');
+  lookPath = new THREE.CatmullRomCurve3([V(0, 0, 0), V(0, 8, -10), V(p.x, 4, p.z - 10), V(p.x, 2, p.z), V(p.x, 1.6, p.z + 6), endLook], false, 'centripetal');
+}
+const smoother = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+function introPose(t) {
+  const u = smoother(Math.min(1, t / INTRO_SECS));
+  posPath.getPoint(u, camera.position);
+  lookPath.getPoint(u, introLook);
+  camera.lookAt(introLook);
+}
+function startIntro() {
+  state = 'intro';
+  // see the whole city from the air: push fog and far plane out for the flight only
+  scene.fog.near = 140; scene.fog.far = 560; camera.far = 600; camera.fov = 55; camera.updateProjectionMatrix();
+  $('intro').hidden = false;
+  $('loader').classList.add('out');
+  setTimeout(() => { $('loader').hidden = true; $('fade').classList.add('clear'); }, 600);
+  setTimeout(() => $('intro').classList.add('show-title'), 1800);
+  setTimeout(() => $('intro').classList.add('show-prompt'), 3200);
+}
+
+function startDriving() {
+  if (state !== 'intro' && state !== 'ready') return;
+  state = 'play'; running = true;
+  $('intro').classList.add('go', 'show-prompt');
+  setTimeout(() => { $('intro').hidden = true; }, 1100);
+  $('fade').classList.add('clear');
+  $('hud').hidden = false; $('touch').hidden = !touch;
+  requestAnimationFrame(() => { $('hud').classList.remove('pre'); $('touch').classList.remove('pre'); });
+  applyQuality(quality); // restores fog / far plane for play
+  chase.takeOver(introLook, player.h);
   if (touch) {
-    try { await document.documentElement.requestFullscreen?.(); await screen.orientation?.lock?.('landscape'); } catch { /* not supported: fine */ }
+    document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape')).catch(() => { /* not supported: fine */ });
   }
-});
+}
+addEventListener('keydown', (e) => { if (state === 'intro' || state === 'ready') { e.preventDefault(); startDriving(); } });
+$('intro').addEventListener('pointerdown', (e) => { e.preventDefault(); startDriving(); });
+$('hud').classList.add('pre'); $('touch').classList.add('pre');
+
+$('btnTime').addEventListener('click', (e) => { setNight(!night); e.currentTarget.blur(); });
 $('btnCam').addEventListener('click', (e) => { chase.next(); e.currentTarget.blur(); });
 $('btnReset').addEventListener('click', (e) => { player.reset(); e.currentTarget.blur(); });
 $('btnQuality').addEventListener('click', (e) => { autoQuality = false; applyQuality(order[(order.indexOf(quality) + 1) % 3]); e.currentTarget.blur(); });
@@ -108,11 +174,21 @@ function frame(now) {
   traffic.update(dt, player);
   people.update(dt, player);
   traffic.render(); people.render();
-  chase.update(dt, player);
-  if (sun.castShadow) {
-    sun.target.position.copy(player.pos);
-    sun.position.copy(player.pos).add(SUN_OFF);
-  } else sun.position.copy(SUN_OFF);
+  let focus = player.pos;
+  if (state === 'play') chase.update(dt, player);
+  else {
+    introT += dt;
+    introPose(introT);
+    focus = introLook;
+    if (state === 'intro' && introT >= INTRO_SECS) state = 'ready';
+  }
+  sun.target.position.copy(focus);
+  sun.position.copy(focus).add(sky.lightOffset);
+  // near plane scales with camera height: high intro shots keep depth precision, no road z-fighting
+  const near = THREE.MathUtils.clamp(camera.position.y / 12, 0.1, 3);
+  if (Math.abs(camera.near - near) > 0.01) { camera.near = near; camera.updateProjectionMatrix(); }
+  sky.update(camera);
+  nightLights.update(traffic, player, performance.now() / 1000);
   renderer.render(scene, camera);
   if (running) $('kmh').textContent = Math.round(Math.abs(player.speed) * 3.6);
 
@@ -124,4 +200,4 @@ function frame(now) {
   }
 }
 
-init().catch((e) => { console.error(e); $('loadText').textContent = 'Failed to load: ' + e.message; });
+init().catch((e) => { console.error(e); $('stage').textContent = 'Failed to load: ' + e.message; });

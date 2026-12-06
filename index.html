@@ -14,6 +14,7 @@
 <div id="hud" hidden>
   <div id="speed"><span id="kmh">0</span><small>km/h</small></div>
   <div id="topbar">
+    <button id="btnTime" type="button" aria-label="Switch day or night">Time: Day</button>
     <button id="btnCam" type="button" aria-label="Change camera">Camera</button>
     <button id="btnQuality" type="button" aria-label="Change graphics quality">Quality: High</button>
     <button id="btnReset" type="button" aria-label="Reset car">Reset</button>
@@ -32,16 +33,27 @@
   </div>
 </div>
 
-<div id="overlay">
+<div id="intro" hidden>
+  <div class="lb top"></div><div class="lb bottom"></div>
+  <div class="titleblock">
+    <h1>City Drive</h1>
+    <p class="sub">Free roam</p>
+  </div>
+  <div class="promptblock">
+    <p id="prompt"><span class="desktop">Press any key to drive</span><span class="mobile">Tap to drive</span></p>
+    <p class="keys desktop">W A S D or arrows &nbsp;&middot;&nbsp; Space handbrake &nbsp;&middot;&nbsp; C camera &nbsp;&middot;&nbsp; N night &nbsp;&middot;&nbsp; R reset</p>
+    <p class="keys mobile">Left thumb steers &nbsp;&middot;&nbsp; right thumb GAS, BRAKE, HB &nbsp;&middot;&nbsp; landscape works best</p>
+  </div>
+</div>
+
+<div id="fade"></div>
+
+<div id="loader">
   <div class="panel">
     <h1>City Drive</h1>
-    <p id="loadText">Loading city&hellip; <span id="loadPct">0</span>%</p>
+    <div class="lane"><i></i></div>
     <div id="bar"><div id="barFill"></div></div>
-    <div id="help" hidden>
-      <p class="keys desktop">W / &uarr; accelerate &nbsp;&middot;&nbsp; S / &darr; brake, reverse &nbsp;&middot;&nbsp; A D / &larr; &rarr; steer<br>Space handbrake &nbsp;&middot;&nbsp; C camera &nbsp;&middot;&nbsp; R reset</p>
-      <p class="keys mobile">Left thumb steers. Right thumb: GAS, BRAKE (hold to reverse), HB handbrake.<br>Landscape works best.</p>
-      <button id="btnStart" type="button">Start driving</button>
-    </div>
+    <div class="status"><span id="stage">Starting</span><span id="loadPct">0%</span></div>
   </div>
 </div>
 
