@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: city-drive
+    runtime: static
+    buildCommand: ""
+    staticPublishPath: .
+    headers:
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=604800
+      - path: /lib/*
+        name: Cache-Control
+        value: public, max-age=604800

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<title>City Drive</title>
+<link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="lib/three.js">
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud" hidden>
+  <div id="speed"><span id="kmh">0</span><small>km/h</small></div>
+  <div id="topbar">
+    <button id="btnCam" type="button" aria-label="Change camera">Camera</button>
+    <button id="btnQuality" type="button" aria-label="Change graphics quality">Quality: High</button>
+    <button id="btnReset" type="button" aria-label="Reset car">Reset</button>
+  </div>
+</div>
+
+<div id="touch" hidden>
+  <div class="pad left">
+    <button class="tbtn" data-key="left" aria-label="Steer left">&#9664;</button>
+    <button class="tbtn" data-key="right" aria-label="Steer right">&#9654;</button>
+  </div>
+  <div class="pad right">
+    <button class="tbtn small" data-key="handbrake" aria-label="Handbrake">HB</button>
+    <button class="tbtn" data-key="brake" aria-label="Brake or reverse">BRAKE</button>
+    <button class="tbtn gas" data-key="gas" aria-label="Accelerate">GAS</button>
+  </div>
+</div>
+
+<div id="overlay">
+  <div class="panel">
+    <h1>City Drive</h1>
+    <p id="loadText">Loading city&hellip; <span id="loadPct">0</span>%</p>
+    <div id="bar"><div id="barFill"></div></div>
+    <div id="help" hidden>
+      <p class="keys desktop">W / &uarr; accelerate &nbsp;&middot;&nbsp; S / &darr; brake, reverse &nbsp;&middot;&nbsp; A D / &larr; &rarr; steer<br>Space handbrake &nbsp;&middot;&nbsp; C camera &nbsp;&middot;&nbsp; R reset</p>
+      <p class="keys mobile">Left thumb steers. Right thumb: GAS, BRAKE (hold to reverse), HB handbrake.<br>Landscape works best.</p>
+      <button id="btnStart" type="button">Start driving</button>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
